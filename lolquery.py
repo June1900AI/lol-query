@@ -2127,6 +2127,11 @@ def gui_main(argv):
                 live["head"].configure(text="当前没有进行中的对局", fg=DIM)
                 for w in live["body"].winfo_children():
                     w.destroy()
+                tk.Label(live["body"],
+                         text="开局后这里会自动刷新；选人阶段会显示双方阵容与 Ban。\n"
+                              "（实时数据来自游戏进程，只能看当前这一局，不能看别人的对局）",
+                         bg=BG, fg=DIM, font=(F, 9), justify="left", anchor="nw"
+                         ).pack(fill="x", pady=(px(10), 0))
         except Exception as e:
             live["head"].configure(text="读取失败：%s" % str(e)[:60], fg=LOSE)
         live["after"] = root.after(2000, live_tick)
@@ -2142,11 +2147,12 @@ def gui_main(argv):
             live["win"].destroy()
             live["win"] = None
 
-    def open_live():
+    def open_live(auto=False):
         if live["win"] is not None:
             live["win"].lift()
             live["win"].focus_force()
             return
+        live["auto_open"] = bool(auto)
         win = tk.Toplevel(root)
         win.title("实时对局")
         win.configure(bg=BG)
@@ -2178,10 +2184,10 @@ def gui_main(argv):
                 live["dot"].configure(text="● 对局中", fg=WIN, cursor="hand2")
                 if ph in ("InProgress", "Reconnect") and live["last_phase"] not in (
                         "InProgress", "Reconnect") and live["auto"]:
-                    open_live()
+                    open_live(auto=True)
             else:
                 live["dot"].configure(text="", fg=DIM, cursor="")
-                if live["win"] is not None:
+                if live["win"] is not None and live.get("auto_open"):
                     close_live()
             live["last_phase"] = ph
         except Exception:
