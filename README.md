@@ -22,7 +22,10 @@ python lolquery.py "名字#编号" --json          # 输出 JSON 到终端
 python lolquery.py "名字#编号" --limit 40      # 查更多场（默认 20，上限 200）
 python lolquery.py --prefill "名字#编号"       # 开 GUI 并自动查询
 python lolquery.py --port 8834 --token xxxx   # 手动指定 LCU 凭据
+python lolquery.py --demo                     # 演示模式：虚构数据，不需要客户端
 ```
+
+> 上图就是用 `--demo` 生成的，人物与对局全为虚构。
 
 ## 功能
 

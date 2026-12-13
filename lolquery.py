@@ -13,12 +13,14 @@ remoting-auth-token 直接调用这些"客户端内部"接口。这些接口读�
     python lolquery.py 名字#1234        # 命令行直接查
     python lolquery.py --json 名字#1234 # 输出 JSON
     python lolquery.py --port 8834 --token xxxx   # 手动指定 LCU 凭据
+    python lolquery.py --demo           # 演示模式：虚构数据，不需要客户端
 """
 
 import base64
 import io
 import json
 import os
+import random
 import re
 import ssl
 import subprocess
@@ -569,7 +571,7 @@ class Engine:
                 if res:
                     return res[0], "来自最近同场玩家"
         raise ValueError("请把名字写成「名字#编号」的形式（编号在客户端头像旁边，"
-                         "例如 如梦令#44483），也可以直接粘贴 PUUID。")
+                         "例如 示例玩家#12345），也可以直接粘贴 PUUID。")
 
     def ranked_summary(self, puuid):
         r = self.lcu.ranked(puuid) or {}
@@ -1073,7 +1075,10 @@ def gui_main(argv):
     # ====================================================================
     hist_wrap = tk.Frame(root, bg=BG)
 
-    def _hist_avatar(cv, icon_id):
+    def _hist_avatar(cv, icon_id, champ_id=None):
+        if champ_id:
+            _load_champ_icon(cv, champ_id, 34)
+            return
         lcu = state["lcu"]
         if not icon_id or lcu is None:
             return
@@ -1138,7 +1143,7 @@ def gui_main(argv):
             state["hist_cards"].append((c, h))
             bind_clickable(c, HOVER_BG, (lambda hh=h: pick_history(hh)),
                            hint=None)
-            _hist_avatar(cv, h.get("iconId"))
+            _hist_avatar(cv, h.get("iconId"), h.get("champId"))
         clr = tk.Label(hist_wrap, text="清空", bg=BG, fg=DIM, font=(F, 8),
                        cursor="hand2")
         clr.pack(side="left", padx=px(2))
@@ -1339,10 +1344,19 @@ def gui_main(argv):
                  (data["level"], ptext, rank_txt, st["total"], st["wins"], st["losses"]))
         st_win.configure(text="%s 胜率 %s" % (st["winrate"], ""), fg=(WIN if st["wins"] >= st["losses"] else LOSE))
         st_rank.configure(text=str(data["level"]), fg=FG)
-        if data.get("iconId") is not None:
+        if data.get("iconChampionId"):
+            _load_champ_icon(icon_lbl, data["iconChampionId"], 66)
+        elif data.get("iconId") is not None:
             set_profile_icon(data["iconId"])
         log("查询完成：%s#%s，%d 场对局（隐私=%s）" %
             (s.get("gameName"), s.get("tagLine"), st["total"], data["privacy"]), "ok")
+        if state.get("demo"):
+            build_match_cards(data["matches"])
+            clear_detail("点左边的对局卡片，看这一局的 10 人")
+            if data["matches"]:
+                state["sel"] = 0
+                load_detail(0)
+            return
         try:
             entry = {"name": s.get("gameName"), "tag": s.get("tagLine"),
                      "region": region_name((state.get("me") or {}).get("platformId")),
@@ -1649,7 +1663,11 @@ def gui_main(argv):
             return
         photo = _make_img(raw, size, circle=circle)
         if photo:
-            lbl.configure(image=photo)
+            if isinstance(lbl, tk.Canvas):      # 历史卡片用的是 Canvas
+                lbl.delete("all")
+                lbl.create_image(size // 2, size // 2, image=photo)
+            else:
+                lbl.configure(image=photo)
             lbl.image = photo
 
     # ====================================================================
@@ -1855,9 +1873,32 @@ def gui_main(argv):
     if prefill:
         name_var.set(prefill)
 
+    def start_demo():
+        data = demo_dataset()
+        state["demo"] = True
+        state["eng"] = DemoEngine(data)
+        conn_lbl.configure(text="演示模式 · 不读任何真实数据")
+        name_var.set("%s#%s" % _DEMO_SELF)
+        state["history"] = [
+            {"name": n, "tag": t, "region": "艾欧尼亚", "level": lv,
+             "champId": cid, "ts": int(time.time()) - i * 600}
+            for i, ((n, t), lv, cid) in enumerate([
+                (_DEMO_SELF, 88, _DEMO_CHAMPS[0][0]),
+                (_DEMO_MATES[0], 152, _DEMO_CHAMPS[2][0]),
+                (_DEMO_MATES[1], 213, _DEMO_CHAMPS[5][0]),
+            ])
+        ]
+        render_history()
+        log("演示模式：当前显示的是虚构数据，不会查询任何真实账号", "hl")
+        render_player(data)
+
     def boot():
-        if connect(verbose=False):
-            root.after(500, do_search)
+        demo = "--demo" in sys.argv
+        if connect(verbose=False) or demo:
+            if demo:
+                root.after(600, start_demo)
+            else:
+                root.after(500, do_search)
         else:
             log("没找到本机客户端：先登录 WeGame/客户端，再点右上角『连接客户端』", "err")
     render_history()
@@ -1865,6 +1906,134 @@ def gui_main(argv):
 
     root.mainloop()
     return 0
+
+
+
+# ============================================================================
+# 5.5 演示模式（--demo）
+#     不读取任何真实账号，纯虚构数据，用来截图 / 没装客户端时看界面
+# ============================================================================
+_DEMO_SELF = ("示例玩家", "12345")
+_DEMO_MATES = [("蓝色小兵", "20001"), ("会玩的上单", "20002"),
+               ("打野不迷路", "20003"), ("辅助是天使", "20004")]
+_DEMO_FOES = [("对面一号", "30001"), ("对面二号", "30002"), ("对面三号", "30003"),
+              ("对面四号", "30004"), ("对面五号", "30005")]
+_DEMO_CHAMPS = [(412, "锤石"), (64, "李青"), (103, "阿狸"), (222, "金克丝"),
+                (89, "蕾欧娜"), (157, "亚索"), (99, "拉克丝"), (202, "烬"),
+                (1, "安妮"), (22, "艾希"), (51, "凯特琳"), (254, "蔚"),
+                (121, "卡兹克"), (105, "菲兹"), (40, "迦娜"), (111, "诺提勒斯")]
+_DEMO_ITEM_POOL = [3006, 3009, 3031, 3036, 3072, 3153, 6672, 3033, 3035,
+                   3086, 3089, 3100, 3116, 3165, 4645, 6653, 3053, 3078]
+
+
+def _demo_rows(rng, team, people, champs, team_kills, win):
+    rows = []
+    for idx, (nm, tg) in enumerate(people):
+        cid, cname = champs[idx]
+        kills = max(0, int(team_kills * rng.uniform(0.10, 0.32)))
+        deaths = max(0, int(rng.uniform(3, 11)))
+        assists = max(0, int(rng.uniform(4, 26)))
+        rows.append({
+            "teamId": team,
+            "championId": cid,
+            "champion": cname,
+            "name": nm,
+            "tag": tg,
+            "level": rng.randint(12, 18),
+            "items": rng.sample(_DEMO_ITEM_POOL, 3) +
+                     [0, 0, 0, 0],
+            "kills": kills,
+            "deaths": deaths,
+            "assists": assists,
+            "cs": rng.randint(6, 60),
+            "damage": rng.randint(9000, 48000),
+            "gold": rng.randint(6000, 16000),
+            "premade_id": None,
+        })
+    return rows
+
+
+def demo_dataset():
+    """构造一份完全虚构的战绩数据，结构和 Engine.player() 一致。"""
+    rng = random.Random(20261213)
+    now = datetime.now()
+    matches, details = [], {}
+    for i in range(10):
+        win = i % 3 != 1
+        c100 = rng.sample(_DEMO_CHAMPS, 5)
+        c200 = rng.sample(_DEMO_CHAMPS, 5)
+        k100 = rng.randint(28, 62) if win else rng.randint(12, 30)
+        k200 = rng.randint(12, 30) if win else rng.randint(28, 62)
+        dt = now - timedelta(hours=i * 2 + rng.randint(0, 1), minutes=rng.randint(0, 59))
+        secs = rng.randint(9 * 60, 26 * 60)
+        gid = 1000000000 + i * 7919
+        me = _demo_rows(rng, 100, [_DEMO_SELF], [c100[0]], k100, win)[0]
+        rows = [me] + _demo_rows(rng, 100, _DEMO_MATES, c100[1:], k100 - me["kills"], win)
+        rows += _demo_rows(rng, 200, _DEMO_FOES, c200, k200, not win)
+        if i < 3:                      # 前几局演示“开黑识别”
+            for r in rows[0:3]:
+                r["premade_id"] = 1
+        details[str(gid)] = {
+            "queue": "海克斯大乱斗",
+            "when": fmt_time(dt),
+            "duration": fmt_duration(secs),
+            "rows": rows,
+        }
+        matches.append({
+            "gameId": gid,
+            "date": dt,
+            "when": fmt_time(dt),
+            "queueId": 2400,
+            "queue": "海克斯大乱斗",
+            "duration": fmt_duration(secs),
+            "championId": me["championId"],
+            "champion": me["champion"],
+            "kills": me["kills"],
+            "deaths": me["deaths"],
+            "assists": me["assists"],
+            "win": win,
+            "cs": me["cs"],
+            "damage": me["damage"],
+            "gold": me["gold"],
+            "vision": rng.randint(0, 12),
+            "level": me["level"],
+            "items": me["items"],
+            "kda": "%.2f" % ((me["kills"] + me["assists"]) / max(1, me["deaths"])),
+            "premade_id": 1 if i < 3 else None,
+            "premade_count": 3 if i < 3 else 0,
+            "premade_mates": [n for n, t in _DEMO_MATES[:2]] if i < 3 else [],
+            "premade_total": 3 if i < 3 else 0,
+        })
+    wins = sum(1 for m in matches if m["win"])
+    return {
+        "summoner": {"gameName": _DEMO_SELF[0], "tagLine": _DEMO_SELF[1]},
+        "note": "演示数据",
+        "privacy": "PRIVATE",
+        "level": 88,
+        "iconId": None,
+        "iconChampionId": _DEMO_CHAMPS[0][0],
+        "ranked": [],
+        "matches": matches,
+        "details": details,
+        "stats": {
+            "total": len(matches),
+            "wins": wins,
+            "losses": len(matches) - wins,
+            "winrate": "%.0f%%" % (wins * 100.0 / len(matches)),
+            "top_champs": [],
+            "time_span": (matches[-1]["date"], matches[0]["date"]),
+        },
+    }
+
+
+class DemoEngine(object):
+    """只提供 detail_rows，供 --demo 使用。"""
+
+    def __init__(self, data):
+        self.data = data
+
+    def detail_rows(self, game_id):
+        return ((self.data or {}).get("details") or {}).get(str(game_id))
 
 
 # ============================================================================
@@ -1875,8 +2044,8 @@ def main():
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0
-    if "--prefill" in argv or "--gui" in argv:
-        return gui_main(argv)          # 图形界面（--prefill 是界面参数）
+    if "--prefill" in argv or "--gui" in argv or "--demo" in argv:
+        return gui_main(argv)          # 图形界面（--prefill / --demo 是界面参数）
     if "--cli" in argv or (argv and argv[0] not in ("--gui",)):
         if argv and argv[0] == "--cli":
             argv = argv[1:]
