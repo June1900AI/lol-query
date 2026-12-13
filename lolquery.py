@@ -1810,13 +1810,13 @@ def gui_main(argv):
                     # 整行描边也用组色，一眼能看出是一队
                     rf.configure(highlightbackground=sc, highlightthickness=px(2))
 
-                # 名字 + 等级/英雄 两行，靠左、超长省略
+                # 名字 + 等级/英雄 两行，靠左（英雄名不截断）
                 nf = tk.Frame(rf, bg=CARD)
                 nf.grid(row=0, column=2, sticky="ew")
                 name_row = tk.Frame(nf, bg=CARD)
                 name_row.pack(anchor="w")
                 kf_label_name = tk.Label(
-                    name_row, text=_short("%s#%s" % (r["name"], r["tag"]), 15),
+                    name_row, text=_short("%s#%s" % (r["name"], r["tag"]), 24),
                     bg=CARD, fg=FG, font=(F, 9, "bold"), anchor="w")
                 kf_label_name.pack(side="left")
                 if mvp is not None and r is mvp:
@@ -1828,12 +1828,20 @@ def gui_main(argv):
                              font=(F, 7, "bold"), padx=px(2)).pack(side="left",
                                                                    padx=(px(4), 0))
                 lv = tk.Label(nf, text="Lv.%s %s" % (r.get("level", "?"),
-                                                     _short(r["champion"], 9)),
+                                                     r.get("champion") or ""),
                               bg=CARD, fg=DIM, font=(F, 8), anchor="w")
                 lv.pack(anchor="w")
 
+                # 中间留白用数据填掉：伤害 / 经济 / 参团
+                _tk = sum(x["kills"] for x in group) or 1
+                _kp = min(100, int(round(100.0 * (r["kills"] + r["assists"]) / _tk)))
+                mid = tk.Label(rf, text="伤害 %s · 经济 %s · 参团 %d%%" % (
+                                   _num(r.get("damage") or 0), _num(r.get("gold") or 0), _kp),
+                               bg=CARD, fg="#8b97a8", font=(F, 8), anchor="e")
+                mid.grid(row=0, column=3, sticky="e", padx=(px(8), px(10)))
+
                 itf = tk.Frame(rf, bg=CARD)
-                itf.grid(row=0, column=3, padx=(px(6), px(6)))
+                itf.grid(row=0, column=4, padx=(0, px(6)))
                 for slot, iid in enumerate(r.get("items") or []):
                     gbox, il = icon_box(itf, px(18), CARD, use_grid=True, col=slot)
                     if iid:
@@ -1841,14 +1849,14 @@ def gui_main(argv):
 
                 hint_l2 = tk.Label(rf, text="", bg=CARD, width=5,
                                    font=(F, 8, "bold"), anchor="e")
-                hint_l2.grid(row=0, column=5, padx=(0, px(2)), sticky="e")
-                rf.columnconfigure(5, minsize=px(52))
+                hint_l2.grid(row=0, column=6, padx=(0, px(2)), sticky="e")
+                rf.columnconfigure(6, minsize=px(46))
 
                 kf = tk.Frame(rf, bg=CARD)
-                kf.grid(row=0, column=4, padx=(0, px(8)), sticky="e")
+                kf.grid(row=0, column=5, padx=(0, px(8)), sticky="e")
                 tk.Label(kf, text="%d/%d/%d" % (r["kills"], r["deaths"], r["assists"]),
                          bg=CARD, fg=FG, font=(F, 9, "bold"), anchor="e").pack(anchor="e")
-                tk.Label(kf, text="%s/%s" % (_num(r["cs"]), _num(r["damage"])),
+                tk.Label(kf, text="%s 刀" % _num(r["cs"]),
                          bg=CARD, fg=DIM, font=(F, 8), anchor="e").pack(anchor="e")
 
                 # 悬停：整行亮起 + ID 放大加白；单击直接查这个人
@@ -2193,8 +2201,11 @@ def gui_main(argv):
 
     def watch_phase():
         """每 5 秒看一眼阶段：进入对局就自动弹出实时面板。"""
+        if state.get("demo"):
+            root.after(5000, watch_phase)
+            return
         try:
-            ph = "InProgress" if state.get("demo") else phase_now()
+            ph = phase_now()
             if ph in ("InProgress", "GameStart", "Reconnect") or ph == "ChampSelect":
                 live["dot"].configure(text="● 对局中", fg=WIN, cursor="hand2")
                 if ph in ("InProgress", "Reconnect") and live["last_phase"] not in (
