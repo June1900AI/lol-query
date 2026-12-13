@@ -1,0 +1,14 @@
+# 构建产物
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+
+# 运行时缓存（头像/装备图标）
+cache/
+
+# 调试与截图（本地开发用）
+dev/
+gui*.png
+*.bmp
