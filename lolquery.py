@@ -474,6 +474,43 @@ class Lcu:
 
 
 # ----------------------------------------------------------------------------
+# MVP / SVP：官方不公开评分算法，这里用 KDA + 伤害 + 补刀 + 经济 + 视野合成，
+# 只在同一局里横向排序，胜方最高分记 MVP、负方最高分记 SVP。
+# ----------------------------------------------------------------------------
+def perf_score(r):
+    k = r.get("kills", 0) or 0
+    d = r.get("deaths", 0) or 0
+    a = r.get("assists", 0) or 0
+    kda = (k + a) / float(max(1, d))
+    return (kda * 3.0 + k * 0.5 + a * 0.35
+            + (r.get("damage", 0) or 0) / 1200.0
+            + (r.get("cs", 0) or 0) * 0.02
+            + min(r.get("gold", 0) or 0, 20000) / 2000.0
+            + (r.get("ward", 0) or 0) * 0.05)
+
+
+def pick_mvp(rows):
+    """返回 (mvp_row, svp_row)。"""
+    rows = rows or []
+    win = [r for r in rows if r.get("win")]
+    lose = [r for r in rows if not r.get("win")]
+    mvp = max(win, key=perf_score) if win else None
+    svp = max(lose, key=perf_score) if lose else None
+    return mvp, svp
+
+
+def brief_tag(r):
+    """给对局卡片/详情行用的 MVP/SVP 摘要。"""
+    if not r:
+        return None
+    return {"name": r.get("name"), "tag": r.get("tag"),
+            "champion": r.get("champion"),
+            "kda": "%s/%s/%s" % (r.get("kills", 0), r.get("deaths", 0),
+                                 r.get("assists", 0)),
+            "puuid": r.get("puuid")}
+
+
+# ----------------------------------------------------------------------------
 # 3. 数据整形
 # ----------------------------------------------------------------------------
 def parse_iso(s):
@@ -730,6 +767,16 @@ class Engine:
             b["premade_count"] = len(same)
             b["premade_mates"] = [nmap.get(k, k) for k in same if k != puuid]
             b["premade_total"] = len(info.get("members", []))
+            try:
+                rows = (self.detail_rows(b["gameId"]) or {}).get("rows") or []
+                mvp, svp = pick_mvp(rows)
+                b["mvp"] = brief_tag(mvp)
+                b["svp"] = brief_tag(svp)
+                b["i_mvp"] = bool(mvp and mvp.get("puuid") == puuid)
+                b["i_svp"] = bool(svp and svp.get("puuid") == puuid)
+            except Exception:
+                b["mvp"] = b["svp"] = None
+                b["i_mvp"] = b["i_svp"] = False
         wins = sum(1 for b in briefs if b["win"])
         total = len(briefs)
         champs = {}
@@ -1564,9 +1611,19 @@ def gui_main(argv):
             # 中间：英雄名 + 模式/时长
             mid = tk.Frame(rowf, bg=card_bg)
             mid.pack(side="left", fill="x", expand=True, pady=px(8))
-            champ_lbl = tk.Label(mid, text=m["champion"], bg=card_bg, fg=FG,
+            champ_row = tk.Frame(mid, bg=card_bg)
+            champ_row.pack(anchor="w", fill="x")
+            champ_lbl = tk.Label(champ_row, text=m["champion"], bg=card_bg, fg=FG,
                                  font=(F, 11, "bold"), anchor="w")
-            champ_lbl.pack(anchor="w")
+            champ_lbl.pack(side="left")
+            if m.get("i_mvp"):
+                tk.Label(champ_row, text=" MVP ", bg="#c8a132", fg="#1a1400",
+                         font=(F, 8, "bold"), padx=px(3)).pack(side="left",
+                                                              padx=(px(6), 0))
+            elif m.get("i_svp"):
+                tk.Label(champ_row, text=" SVP ", bg="#6f7f95", fg="#0d1218",
+                         font=(F, 8, "bold"), padx=px(3)).pack(side="left",
+                                                              padx=(px(6), 0))
             meta = "%s · %s" % (m["queue"], m["duration"])
             meta_row = tk.Frame(mid, bg=card_bg)
             meta_row.pack(anchor="w", fill="x")
@@ -1711,6 +1768,12 @@ def gui_main(argv):
                               % (det["when"], det["duration"]))
 
         rows = det["rows"]
+        mvp, svp = pick_mvp(rows)
+        det["mvp"], det["svp"] = brief_tag(mvp), brief_tag(svp)
+        if mvp:
+            det_sub.configure(text="  %s · %s   MVP %s（%s）  点任意一行可查他"
+                                   % (det["when"], det["duration"],
+                                      mvp.get("name"), mvp.get("champion")))
         for team, label, color, bgtint in ((100, "胜利方", WIN, WIN_BG),
                                            (200, "失败方", LOSE, LOSE_BG)):
             group = [r for r in rows if r["teamId"] == team]
@@ -1750,10 +1813,20 @@ def gui_main(argv):
                 # 名字 + 等级/英雄 两行，靠左、超长省略
                 nf = tk.Frame(rf, bg=CARD)
                 nf.grid(row=0, column=2, sticky="ew")
+                name_row = tk.Frame(nf, bg=CARD)
+                name_row.pack(anchor="w")
                 kf_label_name = tk.Label(
-                    nf, text=_short("%s#%s" % (r["name"], r["tag"]), 15),
+                    name_row, text=_short("%s#%s" % (r["name"], r["tag"]), 15),
                     bg=CARD, fg=FG, font=(F, 9, "bold"), anchor="w")
-                kf_label_name.pack(anchor="w")
+                kf_label_name.pack(side="left")
+                if mvp is not None and r is mvp:
+                    tk.Label(name_row, text=" MVP ", bg="#c8a132", fg="#1a1400",
+                             font=(F, 7, "bold"), padx=px(2)).pack(side="left",
+                                                                   padx=(px(4), 0))
+                elif svp is not None and r is svp:
+                    tk.Label(name_row, text=" SVP ", bg="#6f7f95", fg="#0d1218",
+                             font=(F, 7, "bold"), padx=px(2)).pack(side="left",
+                                                                   padx=(px(4), 0))
                 lv = tk.Label(nf, text="Lv.%s %s" % (r.get("level", "?"),
                                                      _short(r["champion"], 9)),
                               bg=CARD, fg=DIM, font=(F, 8), anchor="w")
@@ -1892,6 +1965,229 @@ def gui_main(argv):
         log("演示模式：当前显示的是虚构数据，不会查询任何真实账号", "hl")
         render_player(data)
 
+    # ====================================================================
+    # 实时对局：选人阶段 / 对局中（读 Live Client Data，无需任何凭据）
+    # ====================================================================
+    live = {"win": None, "after": None, "alias2id": None, "id2name": {},
+            "auto": True, "last_phase": "", "dot": None}
+    LIVE_URL = "https://127.0.0.1:2999/liveclientdata/allgamedata"
+
+    def _https_json(url, timeout=2.0):
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+
+    def champ_alias_map():
+        if live["alias2id"] is not None:
+            return live["alias2id"]
+        m = {}
+        lcu = state.get("lcu")
+        if lcu is not None:
+            try:
+                for c in lcu.get("/lol-game-data/assets/v1/champion-summary.json") or []:
+                    if c.get("alias") and c.get("id", 0) > 0:
+                        m[str(c["alias"])] = int(c["id"])
+                        live["id2name"][int(c["id"])] = c.get("name") or c["alias"]
+            except Exception:
+                pass
+        live["alias2id"] = m
+        return m
+
+    def alias_of(raw):
+        return str(raw or "").replace("game_character_displayname_", "")
+
+    def phase_now():
+        lcu = state.get("lcu")
+        if lcu is None:
+            return ""
+        try:
+            return str(lcu.get("/lol-gameflow/v1/gameflow-phase") or "").strip('"')
+        except Exception:
+            return ""
+
+    def live_snapshot():
+        """返回 ('game', data) / ('champselect', s) / ('wait', phase) / None"""
+        if state.get("demo") and state.get("data"):
+            return ("game", demo_live_data())
+        try:
+            return ("game", _https_json(LIVE_URL, 2.0))
+        except Exception:
+            pass
+        ph = phase_now()
+        if ph == "ChampSelect":
+            lcu = state.get("lcu")
+            try:
+                return ("champselect", lcu.get("/lol-champ-select/v1/session"))
+            except Exception:
+                return ("wait", ph)
+        if ph in ("GameStart", "InProgress", "Reconnect"):
+            return ("wait", ph)
+        return None
+
+    def _live_tile(parent, side, alias, cid, name, sub, kda, extra, items, me=False):
+        row = tk.Frame(parent, bg=CARD if not me else "#20293a")
+        row.pack(fill="x", pady=px(1))
+        ic = tk.Label(row, bg=CARD2, width=px(28), height=px(28))
+        ic.pack(side="left")
+        if cid:
+            _load_champ_icon(ic, cid, 28)
+        tx = tk.Frame(row, bg=row["bg"])
+        tx.pack(side="left", padx=(px(7), 0))
+        tk.Label(tx, text=name or alias or "?", bg=row["bg"], fg=(FG if not me else "#8fd3ff"),
+                 font=(F, 9, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(tx, text=sub, bg=row["bg"], fg=DIM, font=(F, 8), anchor="w").pack(anchor="w")
+        kb = tk.Frame(row, bg=row["bg"])
+        kb.pack(side="right", padx=(0, px(4)))
+        tk.Label(kb, text=kda, bg=row["bg"], fg="#d9e2ee", font=(F, 9, "bold")).pack(side="right")
+        tk.Label(kb, text=extra, bg=row["bg"], fg=DIM, font=(F, 8)).pack(side="right", padx=(0, px(8)))
+        for iid in (items or [])[:6]:
+            il = tk.Label(row, bg=row["bg"])
+            il.pack(side="right", padx=px(1))
+            if iid:
+                _load_item_icon(il, iid, 20)
+
+    def render_live(kind, data):
+        win = live["win"]
+        if win is None:
+            return
+        for w in live["body"].winfo_children():
+            w.destroy()
+        if kind == "game":
+            g = data.get("gameData") or {}
+            t = int(float(g.get("gameTime") or 0))
+            players = data.get("allPlayers") or []
+            order = [p for p in players if p.get("team") == "ORDER"]
+            chaos = [p for p in players if p.get("team") == "CHAOS"]
+            k100 = sum(int((p.get("scores") or {}).get("kills") or 0) for p in order)
+            k200 = sum(int((p.get("scores") or {}).get("kills") or 0) for p in chaos)
+            live["head"].configure(
+                text="对局中 · %02d:%02d     蓝方 %d  :  %d 红方" % (t // 60, t % 60, k100, k200),
+                fg=FG)
+            amap = champ_alias_map()
+            for side, group in ((0, order), (1, chaos)):
+                col = tk.Frame(live["body"], bg=CARD)
+                col.pack(side="left", fill="both", expand=True, padx=(0 if side == 0 else px(8), 0))
+                tk.Label(col, text=("蓝方" if side == 0 else "红方"), bg=CARD,
+                         fg=(WIN if side == 0 else LOSE), font=(F, 9, "bold"),
+                         anchor="w").pack(fill="x")
+                for p in group:
+                    sc = p.get("scores") or {}
+                    alias = alias_of(p.get("rawChampionName"))
+                    cid = amap.get(alias) or amap.get(str(p.get("championName")))
+                    cname = live["id2name"].get(cid) or p.get("championName") or alias or "?"
+                    items = [(i or {}).get("itemID") for i in (p.get("items") or [])]
+                    _live_tile(
+                        col, side,
+                        cname, cid,
+                        p.get("summonerName") or p.get("riotIdGameName") or "?",
+                        "%s · Lv.%s · %s 刀 · 视野 %s" % (
+                            cname, p.get("level", "?"), sc.get("creepScore", 0),
+                            sc.get("wardScore", 0)),
+                        "%s/%s/%s" % (sc.get("kills", 0), sc.get("deaths", 0), sc.get("assists", 0)),
+                        "",
+                        items)
+        elif kind == "champselect":
+            timer = (data.get("timer") or {})
+            left = timer.get("adjustedTimeLeftInPhase") or 0
+            live["head"].configure(
+                text="选人阶段 · 剩余 %d 秒" % max(0, int(left) // 1000), fg=HL)
+            amap = champ_alias_map()
+            for side, key, title in ((0, "myTeam", "我方"), (1, "theirTeam", "对方")):
+                col = tk.Frame(live["body"], bg=CARD)
+                col.pack(side="left", fill="both", expand=True, padx=(0 if side == 0 else px(8), 0))
+                tk.Label(col, text=title, bg=CARD, fg=(WIN if side == 0 else LOSE),
+                         font=(F, 9, "bold"), anchor="w").pack(fill="x")
+                for p in (data.get(key) or [])[:5]:
+                    cid = p.get("championId") or 0
+                    pick = p.get("championPickIntent") or 0
+                    use = cid or pick
+                    _live_tile(col, side, "", use,
+                               live["id2name"].get(use) or ("已选" if cid else "预选"),
+                               (p.get("assignedPosition") or ("已选" if cid else "预选")),
+                               "", "", [])
+            bans = ((data.get("bans") or {}).get("myTeamBans") or []) + \
+                   ((data.get("bans") or {}).get("theirTeamBans") or [])
+            bans = [b for b in bans if b]
+            if bans:
+                live["head"].configure(text=live["head"].cget("text") +
+                                       "     禁用 %d 个" % len(bans))
+        else:
+            live["head"].configure(text="正在等待进入游戏…（%s）" % (data or "-"), fg=DIM)
+
+    def live_tick():
+        win = live["win"]
+        if win is None:
+            return
+        try:
+            snap = live_snapshot()
+            if snap:
+                render_live(snap[0], snap[1])
+            else:
+                live["head"].configure(text="当前没有进行中的对局", fg=DIM)
+                for w in live["body"].winfo_children():
+                    w.destroy()
+        except Exception as e:
+            live["head"].configure(text="读取失败：%s" % str(e)[:60], fg=LOSE)
+        live["after"] = root.after(2000, live_tick)
+
+    def close_live():
+        if live.get("after"):
+            try:
+                root.after_cancel(live["after"])
+            except Exception:
+                pass
+            live["after"] = None
+        if live["win"] is not None:
+            live["win"].destroy()
+            live["win"] = None
+
+    def open_live():
+        if live["win"] is not None:
+            live["win"].lift()
+            live["win"].focus_force()
+            return
+        win = tk.Toplevel(root)
+        win.title("实时对局")
+        win.configure(bg=BG)
+        win.geometry("%dx%d" % (px(760), px(330)))
+        win.transient(root)
+        live["win"] = win
+        live["head"] = tk.Label(win, text="正在连接…", bg=BG, fg=FG,
+                                font=(F, 11, "bold"), anchor="w")
+        live["head"].pack(fill="x", padx=px(12), pady=(px(10), px(6)))
+        live["body"] = tk.Frame(win, bg=BG)
+        live["body"].pack(fill="both", expand=True, padx=px(12), pady=(0, px(4)))
+        tk.Label(win, text="数据来自客户端实时对局接口 · 每 2 秒刷新 · 兵线/视野为当前值",
+                 bg=BG, fg=DIM, font=(F, 8), anchor="w").pack(
+            fill="x", padx=px(12), pady=(0, px(8)))
+        win.protocol("WM_DELETE_WINDOW", close_live)
+        live_tick()
+
+    live["dot"] = tk.Label(right_top, text="", bg=BG, fg=DIM, font=(F, 9, "bold"))
+    live["dot"].pack(side="right", padx=(px(10), 0))
+    live["dot"].bind("<Button-1>", lambda e: open_live())
+    ttk.Button(right_top, text="实时对局", command=open_live).pack(
+        side="right", padx=(px(8), 0))
+
+    def watch_phase():
+        """每 5 秒看一眼阶段：进入对局就自动弹出实时面板。"""
+        try:
+            ph = "InProgress" if state.get("demo") else phase_now()
+            if ph in ("InProgress", "GameStart", "Reconnect") or ph == "ChampSelect":
+                live["dot"].configure(text="● 对局中", fg=WIN, cursor="hand2")
+                if ph in ("InProgress", "Reconnect") and live["last_phase"] not in (
+                        "InProgress", "Reconnect") and live["auto"]:
+                    open_live()
+            else:
+                live["dot"].configure(text="", fg=DIM, cursor="")
+                if live["win"] is not None:
+                    close_live()
+            live["last_phase"] = ph
+        except Exception:
+            pass
+        root.after(5000, watch_phase)
+
     def boot():
         demo = "--demo" in sys.argv
         if connect(verbose=False) or demo:
@@ -1903,6 +2199,7 @@ def gui_main(argv):
             log("没找到本机客户端：先登录 WeGame/客户端，再点右上角『连接客户端』", "err")
     render_history()
     root.after(150, boot)
+    root.after(1200, watch_phase)
 
     root.mainloop()
     return 0
@@ -1949,6 +2246,7 @@ def _demo_rows(rng, team, people, champs, team_kills, win):
             "damage": rng.randint(9000, 48000),
             "gold": rng.randint(6000, 16000),
             "premade_id": None,
+            "win": win,
         })
     return rows
 
@@ -1979,6 +2277,7 @@ def demo_dataset():
             "duration": fmt_duration(secs),
             "rows": rows,
         }
+        mvp, svp = pick_mvp(rows)
         matches.append({
             "gameId": gid,
             "date": dt,
@@ -2003,6 +2302,10 @@ def demo_dataset():
             "premade_count": 3 if i < 3 else 0,
             "premade_mates": [n for n, t in _DEMO_MATES[:2]] if i < 3 else [],
             "premade_total": 3 if i < 3 else 0,
+            "mvp": brief_tag(mvp),
+            "svp": brief_tag(svp),
+            "i_mvp": bool(mvp and mvp.get("name") == _DEMO_SELF[0]),
+            "i_svp": bool(svp and svp.get("name") == _DEMO_SELF[0]),
         })
     wins = sum(1 for m in matches if m["win"])
     return {
@@ -2024,6 +2327,36 @@ def demo_dataset():
             "time_span": (matches[-1]["date"], matches[0]["date"]),
         },
     }
+
+
+
+_LIVE_ALIAS = ["Ahri", "Thresh", "Jinx", "Yasuo", "Leona",
+               "Lux", "Ashe", "Vi", "Fizz", "Nautilus"]
+
+
+def demo_live_data():
+    """--demo 时给实时面板喂一份 allgamedata 形状的假数据。"""
+    rng = random.Random(7788)
+    players = []
+    people = [(100, _DEMO_SELF[0])] + [(100, n) for n, t in _DEMO_MATES] + \
+             [(200, n) for n, t in _DEMO_FOES]
+    for i, (team, nm) in enumerate(people):
+        alias = _LIVE_ALIAS[i % len(_LIVE_ALIAS)]
+        players.append({
+            "summonerName": nm,
+            "championName": nm and alias,
+            "rawChampionName": "game_character_displayname_" + alias,
+            "team": "ORDER" if team == 100 else "CHAOS",
+            "level": rng.randint(13, 18),
+            "scores": {"kills": rng.randint(0, 14), "deaths": rng.randint(1, 9),
+                       "assists": rng.randint(2, 24), "creepScore": rng.randint(4, 60),
+                       "wardScore": rng.randint(0, 20)},
+            "items": [{"itemID": it, "count": 1}
+                      for it in rng.sample(_DEMO_ITEM_POOL, 6)],
+        })
+    return {"gameData": {"gameTime": 812.4, "gameMode": "ARAM",
+                         "mapName": "Map12", "mapNumber": 12},
+            "allPlayers": players}
 
 
 class DemoEngine(object):
