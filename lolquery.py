@@ -2025,97 +2025,117 @@ def gui_main(argv):
             return ("wait", ph)
         return None
 
-    def _live_tile(parent, side, alias, cid, name, sub, kda, extra, items, me=False):
+    def _live_tile(parent, side, cid, name, champion, me=False, on_click=None):
+        """一行：英雄头像 + 昵称（点一下查他战绩）+ 英雄名。"""
         row = tk.Frame(parent, bg=CARD if not me else "#20293a")
         row.pack(fill="x", pady=px(1))
-        ic = tk.Label(row, bg=CARD2, width=px(28), height=px(28))
+        ic = tk.Label(row, bg=CARD2, width=px(30), height=px(30))
         ic.pack(side="left")
         if cid:
-            _load_champ_icon(ic, cid, 28)
+            _load_champ_icon(ic, cid, 30)
         tx = tk.Frame(row, bg=row["bg"])
-        tx.pack(side="left", padx=(px(7), 0))
-        tk.Label(tx, text=name or alias or "?", bg=row["bg"], fg=(FG if not me else "#8fd3ff"),
-                 font=(F, 9, "bold"), anchor="w").pack(anchor="w")
-        tk.Label(tx, text=sub, bg=row["bg"], fg=DIM, font=(F, 8), anchor="w").pack(anchor="w")
-        kb = tk.Frame(row, bg=row["bg"])
-        kb.pack(side="right", padx=(0, px(4)))
-        tk.Label(kb, text=kda, bg=row["bg"], fg="#d9e2ee", font=(F, 9, "bold")).pack(side="right")
-        tk.Label(kb, text=extra, bg=row["bg"], fg=DIM, font=(F, 8)).pack(side="right", padx=(0, px(8)))
-        for iid in (items or [])[:6]:
-            il = tk.Label(row, bg=row["bg"])
-            il.pack(side="right", padx=px(1))
-            if iid:
-                _load_item_icon(il, iid, 20)
+        tx.pack(side="left", padx=(px(8), 0))
+        tk.Label(tx, text=name or "?", bg=row["bg"], fg=(FG if not me else "#8fd3ff"),
+                 font=(F, 10, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(tx, text=champion or "", bg=row["bg"], fg=DIM, font=(F, 8),
+                 anchor="w").pack(anchor="w")
+        if on_click:
+            def _wire(w):
+                try:
+                    w.configure(cursor="hand2")
+                except Exception:
+                    pass
+                w.bind("<Button-1>", lambda e, f=on_click: f())
+                for ch in w.winfo_children():
+                    _wire(ch)
+            _wire(row)
+
+    def live_goto(full):
+        """实时面板里点名字 → 主窗口查他的战绩。"""
+        s = (full or "").strip()
+        if not s:
+            return
+        if "#" in s:
+            nm, tg = s.rsplit("#", 1)
+            target = "%s#%s" % (nm, tg)
+        else:
+            nm, target = s, s
+        live["win"] and live["win"].lift()
+        root.lift()
+        name_var.set(target)
+        log("实时对局 → 查看 %s 的战绩" % target, "hl")
+        do_search()
 
     def render_live(kind, data):
+        """只画「双方 10 人：英雄 + 昵称」，不刷实时数据。"""
         win = live["win"]
         if win is None:
             return
         for w in live["body"].winfo_children():
             w.destroy()
+        amap = champ_alias_map()
+
+        def _full_id(p):
+            """拼出「名字#编号」：优先 summonerName/riotId，退回 riotIdGameName+TagLine。"""
+            for k in ("summonerName", "riotId"):
+                v = (p.get(k) or "").strip()
+                if "#" in v:
+                    return v
+            nm = (p.get("riotIdGameName") or p.get("summonerName") or "").strip()
+            tg = (p.get("riotIdTagLine") or "").strip()
+            return ("%s#%s" % (nm, tg)) if (nm and tg) else nm
+
         if kind == "game":
-            g = data.get("gameData") or {}
-            t = int(float(g.get("gameTime") or 0))
             players = data.get("allPlayers") or []
             order = [p for p in players if p.get("team") == "ORDER"]
             chaos = [p for p in players if p.get("team") == "CHAOS"]
-            k100 = sum(int((p.get("scores") or {}).get("kills") or 0) for p in order)
-            k200 = sum(int((p.get("scores") or {}).get("kills") or 0) for p in chaos)
             live["head"].configure(
-                text="对局中 · %02d:%02d     蓝方 %d  :  %d 红方" % (t // 60, t % 60, k100, k200),
-                fg=FG)
-            amap = champ_alias_map()
+                text="本局对局 · %d 人        点昵称即可查他的历史战绩"
+                     % len(players), fg=FG)
             for side, group in ((0, order), (1, chaos)):
                 col = tk.Frame(live["body"], bg=CARD)
-                col.pack(side="left", fill="both", expand=True, padx=(0 if side == 0 else px(8), 0))
+                col.pack(side="left", fill="both", expand=True,
+                         padx=(0 if side == 0 else px(8), 0))
                 tk.Label(col, text=("蓝方" if side == 0 else "红方"), bg=CARD,
                          fg=(WIN if side == 0 else LOSE), font=(F, 9, "bold"),
-                         anchor="w").pack(fill="x")
+                         anchor="w").pack(fill="x", pady=(0, px(2)))
                 for p in group:
-                    sc = p.get("scores") or {}
                     alias = alias_of(p.get("rawChampionName"))
                     cid = amap.get(alias) or amap.get(str(p.get("championName")))
-                    cname = live["id2name"].get(cid) or p.get("championName") or alias or "?"
-                    items = [(i or {}).get("itemID") for i in (p.get("items") or [])]
-                    _live_tile(
-                        col, side,
-                        cname, cid,
-                        p.get("summonerName") or p.get("riotIdGameName") or "?",
-                        "%s · Lv.%s · %s 刀 · 视野 %s" % (
-                            cname, p.get("level", "?"), sc.get("creepScore", 0),
-                            sc.get("wardScore", 0)),
-                        "%s/%s/%s" % (sc.get("kills", 0), sc.get("deaths", 0), sc.get("assists", 0)),
-                        "",
-                        items)
+                    cname = live["id2name"].get(cid) or p.get("championName") or alias or ""
+                    _live_tile(col, side, cid, _full_id(p),
+                               cname, me=(p.get("team") == "ORDER" and
+                                          _full_id(p) == (state.get("me") or {}).get("name", "")),
+                               on_click=(lambda sn=_full_id(p): live_goto(sn)))
         elif kind == "champselect":
             timer = (data.get("timer") or {})
             left = timer.get("adjustedTimeLeftInPhase") or 0
             live["head"].configure(
-                text="选人阶段 · 剩余 %d 秒" % max(0, int(left) // 1000), fg=HL)
-            amap = champ_alias_map()
+                text="选人阶段 · 剩余 %d 秒        点昵称可查历史战绩"
+                     % max(0, int(left) // 1000), fg=HL)
             for side, key, title in ((0, "myTeam", "我方"), (1, "theirTeam", "对方")):
                 col = tk.Frame(live["body"], bg=CARD)
-                col.pack(side="left", fill="both", expand=True, padx=(0 if side == 0 else px(8), 0))
+                col.pack(side="left", fill="both", expand=True,
+                         padx=(0 if side == 0 else px(8), 0))
                 tk.Label(col, text=title, bg=CARD, fg=(WIN if side == 0 else LOSE),
-                         font=(F, 9, "bold"), anchor="w").pack(fill="x")
+                         font=(F, 9, "bold"), anchor="w").pack(fill="x", pady=(0, px(2)))
                 for p in (data.get(key) or [])[:5]:
                     cid = p.get("championId") or 0
                     pick = p.get("championPickIntent") or 0
                     use = cid or pick
-                    _live_tile(col, side, "", use,
+                    _live_tile(col, side, use,
                                live["id2name"].get(use) or ("已选" if cid else "预选"),
-                               (p.get("assignedPosition") or ("已选" if cid else "预选")),
-                               "", "", [])
-            bans = ((data.get("bans") or {}).get("myTeamBans") or []) + \
-                   ((data.get("bans") or {}).get("theirTeamBans") or [])
-            bans = [b for b in bans if b]
-            if bans:
-                live["head"].configure(text=live["head"].cget("text") +
-                                       "     禁用 %d 个" % len(bans))
+                               "已选" if cid else "预选")
         else:
-            live["head"].configure(text="正在等待进入游戏…（%s）" % (data or "-"), fg=DIM)
+            live["head"].configure(text="当前没有进行中的对局", fg=DIM)
+            tk.Label(live["body"],
+                     text="进入对局后点右上角「实时对局」即可看到双方 10 人的英雄与昵称；\n"
+                          "点任意昵称就能查他的历史战绩。",
+                     bg=BG, fg=DIM, font=(F, 9), justify="left",
+                     anchor="nw").pack(fill="x", pady=(px(10), 0))
 
     def live_tick():
+        """只读一次：拿双方英雄和昵称，不做定时刷新。"""
         win = live["win"]
         if win is None:
             return
@@ -2124,17 +2144,9 @@ def gui_main(argv):
             if snap:
                 render_live(snap[0], snap[1])
             else:
-                live["head"].configure(text="当前没有进行中的对局", fg=DIM)
-                for w in live["body"].winfo_children():
-                    w.destroy()
-                tk.Label(live["body"],
-                         text="开局后这里会自动刷新；选人阶段会显示双方阵容与 Ban。\n"
-                              "（实时数据来自游戏进程，只能看当前这一局，不能看别人的对局）",
-                         bg=BG, fg=DIM, font=(F, 9), justify="left", anchor="nw"
-                         ).pack(fill="x", pady=(px(10), 0))
+                render_live("idle", None)
         except Exception as e:
             live["head"].configure(text="读取失败：%s" % str(e)[:60], fg=LOSE)
-        live["after"] = root.after(2000, live_tick)
 
     def close_live():
         if live.get("after"):
@@ -2164,9 +2176,12 @@ def gui_main(argv):
         live["head"].pack(fill="x", padx=px(12), pady=(px(10), px(6)))
         live["body"] = tk.Frame(win, bg=BG)
         live["body"].pack(fill="both", expand=True, padx=px(12), pady=(0, px(4)))
-        tk.Label(win, text="数据来自客户端实时对局接口 · 每 2 秒刷新 · 兵线/视野为当前值",
-                 bg=BG, fg=DIM, font=(F, 8), anchor="w").pack(
-            fill="x", padx=px(12), pady=(0, px(8)))
+        foot = tk.Frame(win, bg=BG)
+        foot.pack(fill="x", padx=px(12), pady=(0, px(8)))
+        tk.Label(foot, text="只读取一次 · 点昵称查历史战绩",
+                 bg=BG, fg=DIM, font=(F, 8), anchor="w").pack(side="left")
+        ttk.Button(foot, text="重新读取", style="TButton",
+                   command=live_tick).pack(side="right")
         win.protocol("WM_DELETE_WINDOW", close_live)
         live_tick()
 
@@ -2366,10 +2381,16 @@ def demo_live_data():
 
 
 class DemoEngine(object):
-    """只提供 detail_rows，供 --demo 使用。"""
+    """供 --demo 使用：查谁都返回那份虚构数据，不发任何网络请求。"""
 
     def __init__(self, data):
         self.data = data
+
+    def player(self, name, count=20):
+        d = dict(self.data or {})
+        if name:
+            d["name"] = name.split("#")[0]
+        return d
 
     def detail_rows(self, game_id):
         return ((self.data or {}).get("details") or {}).get(str(game_id))

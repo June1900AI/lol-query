@@ -42,51 +42,6 @@ python lolquery.py --demo                     # 演示模式：虚构数据，�
   移到右侧任一玩家 → 整行变蓝、ID 放大变白、右端浮出「查看 ›」；单击直接查**他的**战绩。
 - **MVP / SVP**：按 KDA、击杀参与、伤害、补刀、经济、视野合成分数，胜方最高为 MVP（金色角标），
   负方最高为 SVP（灰蓝角标）；本人拿到的会直接标在战绩卡片上。
-- **实时对局**：右上角「实时对局」随时看当前这局的双方 10 人（英雄、等级、KDA、装备、补刀、视野），
-  进入对局自动弹出、回大厅自动关闭，2 秒刷新一次。未开局时显示选人阶段的双方阵容与 Ban。
-
-## 原理/接口
-
-| 用途 | 接口 |
-| --- | --- |
-| 定位客户端 | `lockfile` / `LeagueClientUx.exe` 命令行里的 `--app-port`、`--remoting-auth-token` |
-| 按名查询 | `GET /lol-summoner/v1/summoners?name=`、`?id=`，或 `/lol-summoner/v2/summoners/puuid/{puuid}` |
-| 战绩列表 | `GET /lol-match-history/v1/products/lol/{puuid}/matches?begIndex=&endIndex=` |
-| 单局详情 | `GET /lol-match-history/v1/games/{gameId}` |
-| 段位 | `GET /lol-ranked/v1/current-ranked-stats` |
-| 头像/英雄/装备 | `/lol-game-data/assets/...`、`/lol-game-data/assets/v1/champion-icons/{id}.png` |
-| 当前阶段 | `GET /lol-gameflow/v1/gameflow-phase`（Lobby / ChampSelect / InProgress …） |
-| 选人阵容 | `GET /lol-champ-select/v1/session` |
-| 对局中数据 | `GET https://127.0.0.1:2999/liveclientdata/allgamedata`（无需凭据、自签证书） |
-
-认证：`Authorization: Basic base64("riot:" + token)`，自签证书需要跳过校验。
-`2999` 的实时对局接口只在**游戏进程运行期间**存在，且没有鉴权；它给的是本局内存里的数据，
-所以「实时」只能看当前这一局，不能查别人的对局。
-端口和 token 每次启动都会变，程序会自动重读；断线后点「连接客户端」重连。
-
-## 打包成单文件 exe
-
-```bash
-pip install pyinstaller
-python -m PyInstaller --noconfirm --onefile --windowed --name "LOL战绩查询" \
-  --add-data "lolquery.ico;." --add-data "lolquery.png;." \
-  --icon lolquery.ico --clean lolquery.py
-```
-
-产物在 `dist/LOL战绩查询.exe`，约 18 MB，免安装。源码本身只依赖 Python 标准库
-（urllib / ssl / tkinter / json），装好 Python 3.9+ 就能直接跑。
-
-## 目录
-
-```
-lolquery.py      主程序（约 2000 行，单文件，无第三方依赖）
-lolquery.ico/.png 图标
-docs/            界面截图
-README.md
-```
-
-## 注意
-
-- 只读本地接口，不修改账号数据、不代打、不绕过封禁；仅在本机运行。
-- 战绩「隐藏」只是不给第三方网页看，你仍然会看到**自己客户端有权看到**的内容。
-- 数据来自 Riot 官方客户端，无需任何 key，也不会消耗任何网站额度。
+- **实时对局**：右上角「实时对局」打开本局双方 10 人的**英雄 + 昵称**，只读取一次（不轮询、不刷新，
+  也不打对局内数据接口的每帧数据），需要时点「重新读取」再看一眼。**点任意昵称**就能在主界面查他的历史战绩。
+  对局结束后的完整战绩，回到主界面按昵称查即可。
